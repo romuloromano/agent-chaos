@@ -1,0 +1,5 @@
+seed: 42
+faults:
+  - tool: search_kb
+    type: http_500
+    probability: 1.0
