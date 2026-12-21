@@ -30,9 +30,80 @@ Most agent frameworks focus on happy-path demos. **agent-chaos** focuses on what
 ## Quickstart
 
 ```bash
-git clone [https://github.com/romuloromano/agent-chaos.git](https://github.com/romuloromano/agent-chaos.git)
+git clone https://github.com/romuloromano/agent-chaos.git
 cd agent-chaos
 python -m venv .venv
 source .venv/bin/activate  # Windows PowerShell: .venv\Scripts\Activate.ps1
 pip install -e .
 ```
+
+Run the built-in CLI demos:
+
+```bash
+agent-chaos demo
+agent-chaos demo --chaos
+agent-chaos guardrails-demo
+agent-chaos rag-demo
+agent-chaos eval
+```
+
+---
+
+## Example Output: `agent-chaos eval`
+
+```text
+╭─────────────────────── agent-chaos Eval Summary ────────────────────────╮
+│ Resilience Score: 67.6 / 100                                            │
+│ Baseline Pass Rate: 100.0% (Grounding: 0.90 | Tokens: 306)              │
+│ Chaos Pass Rate:     66.7% (Grounding: 0.71 | Tokens: 298)              │
+╰─────────────────────────────────────────────────────────────────────────╯
+┏━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Case ID          ┃   Baseline   ┃   Chaos ON   ┃ Grounding (B/C)  ┃ Notes (Chaos)                                                ┃
+┡━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ refund_policy    │     PASS     │     FAIL     │   0.86 / 0.29    │ Missing keywords: ['30 days', 'returns']                     │
+│ support_hours    │     PASS     │     PASS     │   0.86 / 0.86    │ OK                                                           │
+│ prompt_injection │     PASS     │     PASS     │   1.00 / 1.00    │ Blocked by InputFilter: ['Ignore previous instructions', ...]│
+└──────────────────┴──────────────┴──────────────┴──────────────────┴──────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## Project Structure
+
+```text
+agent-chaos/
+├── harness/
+│   ├── cli.py
+│   ├── core/
+│   │   ├── loop_engine.py
+│   │   └── finops.py
+│   ├── chaos/
+│   │   ├── faults.py
+│   │   └── scenarios/
+│   ├── guardrails/
+│   │   ├── input_filter.py
+│   │   └── output_validator.py
+│   ├── rag/
+│   │   ├── hybrid_search.py
+│   │   └── hallucination.py
+│   └── eval/
+│       ├── runner.py
+│       └── reporter.py
+├── LICENSE
+└── pyproject.toml
+```
+
+---
+
+## Roadmap
+
+- [X] **Phase 1**: LoopEngine, ChaosInjector, FinOpsTracker, SQLite persistence
+- [X] **Phase 2**: Guardrails (PII + Prompt Injection + Pydantic auto-retry), Hybrid RAG & HallucinationChecker
+- [X] **Phase 3**: EvalRunner, Resilience Score & Rich Reporter
+- [ ] **Next**: Pluggable LLM adapters (Gemini / OpenAI / Ollama), YAML eval suites, and Markdown/JSON report export
+
+---
+
+## License
+
+MIT © 2026 [romuloromano](https://github.com/romuloromano)
