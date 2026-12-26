@@ -8,6 +8,7 @@
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![CLI](https://img.shields.io/badge/CLI-Typer%20%2B%20Rich-purple)
 ![CI](https://github.com/romuloromano/agent-chaos/actions/workflows/ci.yml/badge.svg)
+![agent-chaos demo](assets/demo.gif)
 
 ---
 
