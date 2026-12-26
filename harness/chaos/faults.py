@@ -84,3 +84,13 @@ class ChaosInjector:
             return {"results": [], "note": "CHAOS: knowledge base returned empty context"}
 
         raise ValueError(f"Unknown fault type: {rule.fault_type}")
+    
+class QuotaExceededFault(RuntimeError):
+    """Simulates HTTP 429 / provider quota exhaustion to test fallback routing."""
+
+    def __init__(self, provider: str = "primary", retry_after_s: int = 60) -> None:
+        self.provider = provider
+        self.retry_after_s = retry_after_s
+        super().__init__(
+            f"CHAOS HTTP 429: Quota exceeded for '{provider}' (retry after {retry_after_s}s)."
+        )
