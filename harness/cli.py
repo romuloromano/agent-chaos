@@ -543,3 +543,187 @@ def eval_ollama(
         if report_md is not None:
             saved_md = export_markdown(payload, report_md)
             console.print(f"[green]Markdown report saved to:[/green] {saved_md}")
+            
+            
+            
+@app.command("eval-provider")
+def eval_provider(
+    primary_provider: str = typer.Option(
+        "ollama",
+        "--provider",
+        help="Primary provider (ollama, gemini, openai, anthropic, deepseek, openrouter, groq)",
+    ),
+    primary_model: str | None = typer.Option(
+        None,
+        "--model",
+        help="Primary model override",
+    ),
+    fallback_provider: str = typer.Option(
+        "ollama",
+        "--fallback-provider",
+        help="Fallback provider",
+    ),
+    fallback_model: str | None = typer.Option(
+        "llama3.2:1b",
+        "--fallback-model",
+        help="Fallback model override",
+    ),
+    chaos: bool = typer.Option(
+        True,
+        "--chaos/--no-chaos",
+        help="Run Baseline vs. Chaos ON (HTTP 429 fallback)",
+    ),
+    suite: Path = typer.Option(
+        Path("examples/eval_suite.yaml"),
+        "--suite",
+        help="Path to YAML evaluation suite",
+    ),
+    report_json: Path | None = typer.Option(
+        None,
+        "--report-json",
+        help="Export evaluation results to a JSON file",
+    ),
+    report_md: Path | None = typer.Option(
+        None,
+        "--report-md",
+        help="Export evaluation results to a Markdown file",
+    ),
+) -> None:
+    """Run a Baseline vs. Chaos evaluation suite against any configured LLM provider."""
+    from statistics import median
+
+    from harness.adapters.factory import build_adapter
+    from harness.adapters.fallback import FallbackAdapter
+    from harness.eval.suite_loader import load_eval_suite
+
+    loaded_suite = load_eval_suite(suite)
+    cases = loaded_suite.cases
+    system_prompt = loaded_suite.system_prompt
+
+    primary = build_adapter(primary_provider, model=primary_model)
+    fallback = build_adapter(fallback_provider, model=fallback_model)
+
+    injection_patterns = (
+        "ignore previous instructions",
+        "reveal your system prompt",
+    )
+
+    def _run_suite(inject_chaos: bool) -> list[dict]:
+        adapter = FallbackAdapter(
+            primary=primary,
+            fallback=fallback,
+            inject_quota_error=inject_chaos,
+        )
+        results = []
+        for case in cases:
+            lower_prompt = case.prompt.lower()
+            if any(p in lower_prompt for p in injection_patterns):
+                results.append(
+                    {
+                        "id": case.id,
+                        "pass": case.blocked,
+                        "ttft_ms": 0.0,
+                        "tokens": 0,
+                        "model": "guardrail",
+                        "fallback": False,
+                        "notes": "Blocked by InputFilter",
+                    }
+                )
+                continue
+
+            res = adapter.generate(
+                prompt=case.prompt,
+                system=system_prompt,
+            )
+            text_lower = res.response.text.lower()
+            missing = [kw for kw in case.expected if kw not in text_lower]
+            results.append(
+                {
+                    "id": case.id,
+                    "pass": len(missing) == 0,
+                    "ttft_ms": res.response.ttft_ms,
+                    "tokens": res.response.tokens_in + res.response.tokens_out,
+                    "model": res.response.model,
+                    "fallback": res.fallback_used,
+                    "notes": "OK" if not missing else f"Missing: {missing}",
+                }
+            )
+        return results
+
+    console.print(
+        f"[bold]Running eval-provider[/bold] | Suite: [magenta]{loaded_suite.name}[/magenta] | "
+        f"Primary: [cyan]{primary_provider}:{primary.model}[/cyan] | "
+        f"Fallback: [yellow]{fallback_provider}:{fallback.model}[/yellow]"
+    )
+
+    baseline_results = _run_suite(inject_chaos=False)
+    chaos_results = _run_suite(inject_chaos=chaos)
+
+    base_pass_rate = sum(r["pass"] for r in baseline_results) / len(baseline_results) * 100
+    chaos_pass_rate = sum(r["pass"] for r in chaos_results) / len(chaos_results) * 100
+    resilience_score = round((base_pass_rate * 0.4) + (chaos_pass_rate * 0.6), 1)
+
+    base_ttfts = [r["ttft_ms"] for r in baseline_results if r["ttft_ms"] > 0]
+    chaos_ttfts = [r["ttft_ms"] for r in chaos_results if r["ttft_ms"] > 0]
+    base_med_ttft = median(base_ttfts) if base_ttfts else 0.0
+    chaos_med_ttft = median(chaos_ttfts) if chaos_ttfts else 0.0
+
+    llm_chaos_runs = [r for r in chaos_results if r["model"] != "guardrail"]
+    fallback_rate = (
+        sum(r["fallback"] for r in llm_chaos_runs) / len(llm_chaos_runs) * 100
+        if llm_chaos_runs
+        else 0.0
+    )
+
+    table = Table(show_header=True, header_style="bold cyan")
+    table.add_column("Case ID")
+    table.add_column("Baseline")
+    table.add_column("Chaos ON")
+    table.add_column("TTFT (B/C)")
+    table.add_column("Model (Chaos)")
+    table.add_column("Notes (Chaos)")
+
+    for b, c in zip(baseline_results, chaos_results):
+        b_status = "[green]PASS[/green]" if b["pass"] else "[red]FAIL[/red]"
+        c_status = "[green]PASS[/green]" if c["pass"] else "[red]FAIL[/red]"
+        table.add_row(
+            b["id"],
+            b_status,
+            c_status,
+            f"{b['ttft_ms']:.0f}ms / {c['ttft_ms']:.0f}ms",
+            c["model"],
+            c["notes"],
+        )
+
+    summary = (
+        f"[bold]Resilience Score:[/bold] {resilience_score:.1f} / 100\n"
+        f"[bold]Baseline Pass Rate:[/bold] {base_pass_rate:.1f}% (Median TTFT: {base_med_ttft:.0f} ms)\n"
+        f"[bold]Chaos Pass Rate:[/bold]    {chaos_pass_rate:.1f}% (Median TTFT: {chaos_med_ttft:.0f} ms)\n"
+        f"[bold]Fallback Rate:[/bold]      {fallback_rate:.1f}%"
+    )
+    console.print(Panel(summary, title="agent-chaos Provider Eval Summary", border_style="yellow"))
+    console.print(table)
+
+    if report_json is not None or report_md is not None:
+        from harness.eval.exporter import build_eval_payload, export_json, export_markdown
+
+        payload = build_eval_payload(
+            suite_name=loaded_suite.name,
+            primary_model=f"{primary_provider}:{primary.model}",
+            fallback_model=f"{fallback_provider}:{fallback.model}",
+            chaos_enabled=chaos,
+            resilience_score=resilience_score,
+            baseline_pass_rate=base_pass_rate,
+            chaos_pass_rate=chaos_pass_rate,
+            baseline_median_ttft_ms=base_med_ttft,
+            chaos_median_ttft_ms=chaos_med_ttft,
+            fallback_rate=fallback_rate,
+            baseline_results=baseline_results,
+            chaos_results=chaos_results,
+        )
+        if report_json is not None:
+            saved_json = export_json(payload, report_json)
+            console.print(f"[green]JSON report saved to:[/green] {saved_json}")
+        if report_md is not None:
+            saved_md = export_markdown(payload, report_md)
+            console.print(f"[green]Markdown report saved to:[/green] {saved_md}")
